@@ -38,7 +38,7 @@ if not TOKEN or not CHAT_ID:
 def api(method, data=None):
     encoded = urllib.parse.urlencode(data or {}).encode()
     request = urllib.request.Request(f"{API}/{method}", data=encoded)
-    with urllib.request.urlopen(request, timeout=45) as response:
+    with urllib.request.urlopen(request, timeout=55) as response:
         result = json.loads(response.read().decode())
     if not result.get("ok"):
         raise RuntimeError(result.get("description", "Telegram API error"))
@@ -86,18 +86,25 @@ def authorized(message):
     return str(message.get("chat", {}).get("id")) == str(CHAT_ID)
 
 
+def parse_command(text):
+    parts = text.split(maxsplit=2)
+    command = parts[0].split("@", 1)[0].lower()
+    return command, parts[1:]
+
+
 def handle(message):
     if not authorized(message):
         return
     text = (message.get("text") or "").strip()
     if not text:
         return
+    command, args = parse_command(text)
 
-    if text.startswith("/start") or text.startswith("/help"):
+    if command in ("/start", "/help"):
         send("دستورات:\n/add email app-password\n/list\n/remove email\n\nبرای هر Gmail از Google App Password استفاده کن، نه رمز اصلی.")
         return
 
-    if text == "/list":
+    if command == "/list" and not args:
         accounts = read_accounts()
         if not accounts:
             send("هیچ حساب Gmail ثبت نشده است.")
@@ -105,43 +112,46 @@ def handle(message):
             send("حساب‌های ثبت‌شده:\n" + "\n".join(f"- {a[0]}: {a[1]}" for a in accounts))
         return
 
-    if text.startswith("/remove"):
-        parts = text.split(maxsplit=1)
-        if len(parts) != 2 or "@" not in parts[1]:
+    if command == "/remove":
+        if len(args) != 1 or "@" not in args[0]:
             send("فرمت صحیح:\n/remove email@gmail.com")
             return
-        email = parts[1].strip().lower()
+        email = args[0].strip().lower()
         accounts = read_accounts()
         kept = [a for a in accounts if a[1].lower() != email]
         if len(kept) == len(accounts):
             send("این حساب پیدا نشد.")
         else:
             write_accounts(kept)
-            send(f"حساب {email} حذف شد. برای اعمال کامل، سرویس notifier را restart کن.")
+            send(f"حساب {email} حذف شد و از چرخه بررسی خارج شد.")
         return
 
-    if text.startswith("/add"):
-        parts = text.split(maxsplit=2)
-        if len(parts) != 3:
+    if command == "/add":
+        if len(args) != 2:
             send("فرمت صحیح:\n/add email@gmail.com app-password\n\nهشدار: App Password در پیام تلگرام ارسال می‌شود؛ بعد از ثبت، پیام را حذف کن.")
             return
-        email, password = parts[1].strip().lower(), parts[2].strip()
+        email, password = args[0].strip().lower(), args[1].strip()
         if not EMAIL_RE.match(email) or not password or "|" in password:
             send("ایمیل یا App Password نامعتبر است. رمز نباید شامل | باشد.")
             return
         accounts = read_accounts()
-        accounts = [a for a in accounts if a[1].lower() != email]
-        name = account_name(email)
-        existing_names = {a[0] for a in accounts}
-        base = name
-        index = 2
-        while name in existing_names:
-            name = f"{base}-{index}"
-            index += 1
-        state = os.path.join(os.path.dirname(ACCOUNTS_FILE) or BASE_DIR, f".state-{name}")
+        old = next((a for a in accounts if a[1].lower() == email), None)
+        if old:
+            accounts = [a for a in accounts if a[1].lower() != email]
+            name = old[0]
+            state = old[3]
+        else:
+            name = account_name(email)
+            existing_names = {a[0] for a in accounts}
+            base = name
+            index = 2
+            while name in existing_names:
+                name = f"{base}-{index}"
+                index += 1
+            state = os.path.join(os.path.dirname(ACCOUNTS_FILE) or BASE_DIR, f".state-{name}")
         accounts.append([name, email, password, state])
         write_accounts(accounts)
-        send(f"حساب {email} با نام {name} ثبت شد.\nبرای شروع بررسی، این دستور را روی سرور اجرا کن:\n\nsudo systemctl restart gmail-telegram-notifier")
+        send(f"حساب {email} ثبت شد. از همین حالا وارد چرخه بررسی می‌شود.")
         return
 
     send("دستور ناشناخته است. /help را بزن.")
