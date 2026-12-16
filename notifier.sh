@@ -55,7 +55,7 @@ clean_header_value() {
 extract_header() {
   local name="$1" data="$2"
   printf '%s\n' "$data" \
-    | awk -v wanted="$name" 'BEGIN{IGNORECASE=1} $0 ~ "^" wanted ":" {sub(/^[^:]*:[[:space:]]*/, ""); print; exit}' \
+    | awk -v wanted="$name" 'tolower($0) ~ "^" tolower(wanted) ":" {sub(/^[^:]*:[[:space:]]*/, ""); print; exit}' \
     | tr '\r\n' '  ' \
     | sed -E 's/[[:space:]]+/ /g; s/^ | $//g'
 }
