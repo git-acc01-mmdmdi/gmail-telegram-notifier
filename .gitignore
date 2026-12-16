@@ -1,4 +1,6 @@
 .env
+accounts.conf
 .state
+.state-*
 *.log
 .DS_Store
