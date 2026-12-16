@@ -2,6 +2,14 @@
 
 A Bash-only service that polls multiple Gmail inboxes over IMAP and manages accounts through a Telegram bot. Runtime logic does not require Python.
 
+By default, the notifier checks both `INBOX` and Gmail Spam (`[Gmail]/Spam`). Each mailbox has a separate state file because Gmail UIDs are mailbox-specific.
+
+To configure mailboxes, set a comma-separated list in `.env`:
+
+```bash
+IMAP_MAILBOXES=INBOX,[Gmail]/Spam
+```
+
 ## Telegram commands
 
 After installation, send these commands to the bot from the chat ID configured in `.env`:
