@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # Gmail IMAP -> Telegram notifier
-# Requires: bash, curl, sed, grep, tr, mktemp
+# Requires: bash, curl, sed, grep, tr, awk
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
@@ -22,7 +22,7 @@ source "$ENV_FILE"
 IMAP_HOST="${IMAP_HOST:-imap.gmail.com}"
 IMAP_PORT="${IMAP_PORT:-993}"
 IMAP_MAILBOX="${IMAP_MAILBOX:-INBOX}"
-STATE_FILE="${STATE_FILE:-$SCRIPT_DIR/.state}",
+STATE_FILE="${STATE_FILE:-$SCRIPT_DIR/.state}"
 POLL_SECONDS="${POLL_SECONDS:-60}"
 SEND_BODY="${SEND_BODY:-false}"
 MARK_AS_READ="${MARK_AS_READ:-false}"
@@ -55,16 +55,16 @@ clean_header_value() {
 
 extract_header() {
   local name="$1" data="$2"
-  printf '%s\n' "$data" | awk -v wanted="$name" 'BEGIN{IGNORECASE=1} $0 ~ "^" wanted ":" {sub(/^[^:]*:[[:space:]]*/, ""); print; exit}' | tr '\r\n' '  ' | sed -E 's/[[:space:]]+/ /g; s/^ | $//g'
+  printf '%s\n' "$data" \
+    | awk -v wanted="$name" 'BEGIN{IGNORECASE=1} $0 ~ "^" wanted ":" {sub(/^[^:]*:[[:space:]]*/, ""); print; exit}' \
+    | tr '\r\n' '  ' \
+    | sed -E 's/[[:space:]]+/ /g; s/^ | $//g'
 }
 
-urlencode_message() {
-  printf '%s' "$1"
-}
+notify_message() {
+  local sequence_number="$1" raw from subject date body message
 
-notify_uid() {
-  local uid="$1" raw from subject date body message
-  raw="$(imap_request "FETCH ${uid} BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)]")"
+  raw="$(imap_request "FETCH ${sequence_number} BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]")"
   from="$(clean_header_value "$(extract_header FROM "$raw")")"
   subject="$(clean_header_value "$(extract_header SUBJECT "$raw")")"
   date="$(clean_header_value "$(extract_header DATE "$raw")")"
@@ -76,32 +76,41 @@ notify_uid() {
   message="ایمیل جدید\n\nفرستنده: ${from}\nموضوع: ${subject}\nتاریخ: ${date}"
 
   if [[ "$SEND_BODY" == "true" ]]; then
-    body="$(imap_request "FETCH ${uid} BODY.PEEK[TEXT]" | sed -n '/^\* [0-9][0-9]* FETCH/,/^)/p' | sed '1d;$d' | tr -d '\r' | head -c "$MAX_BODY_CHARS")"
+    body="$(imap_request "FETCH ${sequence_number} BODY.PEEK[TEXT]" \
+      | sed -n '/^\* [0-9][0-9]* FETCH/,/^)/p' \
+      | sed '1d;$d' \
+      | tr -d '\r' \
+      | head -c "$MAX_BODY_CHARS")"
     [[ -n "$body" ]] && message+="\n\nمتن:\n${body}"
   fi
 
   telegram_send "$message"
 
   if [[ "$MARK_AS_READ" == "true" ]]; then
-    imap_request "STORE ${uid} +FLAGS (\\Seen)" >/dev/null
+    imap_request "STORE ${sequence_number} +FLAGS (\\Seen)" >/dev/null
   fi
 }
 
 check_once() {
-  local search_result uid last_uid
-  last_uid="$(cat "$STATE_FILE" 2>/dev/null || printf '0')"
-  [[ "$last_uid" =~ ^[0-9]+$ ]] || last_uid=0
+  local search_result sequence_number last_sequence
+  last_sequence="$(cat "$STATE_FILE" 2>/dev/null || printf '0')"
+  [[ "$last_sequence" =~ ^[0-9]+$ ]] || last_sequence=0
 
   # Gmail returns message sequence numbers for this SEARCH command.
   search_result="$(imap_request "SEARCH UNSEEN")"
-  while read -r uid; do
-    [[ "$uid" =~ ^[0-9]+$ ]] || continue
-    (( uid > last_uid )) || continue
-    if notify_uid "$uid"; then
-      printf '%s\n' "$uid" > "$STATE_FILE"
-      last_uid="$uid"
+  while read -r sequence_number; do
+    [[ "$sequence_number" =~ ^[0-9]+$ ]] || continue
+    (( sequence_number > last_sequence )) || continue
+
+    if notify_message "$sequence_number"; then
+      printf '%s\n' "$sequence_number" > "$STATE_FILE"
+      last_sequence="$sequence_number"
     fi
-  done < <(printf '%s\n' "$search_result" | grep -Eo '\* SEARCH( [0-9]+)+' | grep -Eo '[0-9]+' || true)
+  done < <(
+    printf '%s\n' "$search_result" \
+      | grep -Eo '\* SEARCH( [0-9]+)+' \
+      | grep -Eo '[0-9]+' || true
+  )
 }
 
 if [[ "${1:-}" == "--once" ]]; then
