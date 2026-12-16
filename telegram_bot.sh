@@ -20,7 +20,7 @@ EMAIL_RE='^[^@|[:space:]]+@[^@|[:space:]]+\.[^@|[:space:]]+$'
 
 require_commands() {
   local command
-  for command in curl jq sed tr mktemp; do
+  for command in curl jq sed tr mktemp grep; do
     command -v "$command" >/dev/null 2>&1 || {
       echo "Required command is missing: $command" >&2
       exit 1
@@ -31,8 +31,17 @@ require_commands() {
 api() {
   local method="$1"
   shift
+  local curl_args=()
+  local parameter
+
+  while (($#)); do
+    parameter="$1"
+    curl_args+=(--data-urlencode "$parameter")
+    shift
+  done
+
   curl --silent --show-error --fail --max-time 60 \
-    --data-urlencode "$@" \
+    "${curl_args[@]}" \
     "$API/$method"
 }
 
@@ -113,15 +122,16 @@ handle_message() {
       email="${email,,}"
       local found=false
       local kept
+      local marker="${TMPDIR:-/tmp}/gmail-bot-found.$$"
       kept="$(read_accounts | while IFS='|' read -r name current_email current_password state; do
         if [[ "${current_email,,}" == "$email" ]]; then
           found=true
         else
           printf '%s|%s|%s|%s\n' "$name" "$current_email" "$current_password" "$state"
         fi
-      done; printf '%s' "$found" >&2)" 2>"${TMPDIR:-/tmp}/gmail-bot-found.$$"
-      found="$(cat "${TMPDIR:-/tmp}/gmail-bot-found.$$")"
-      rm -f "${TMPDIR:-/tmp}/gmail-bot-found.$$"
+      done; printf '%s' "$found" >&2)" 2>"$marker"
+      found="$(cat "$marker")"
+      rm -f "$marker"
       if [[ "$found" != true ]]; then
         send_message 'این حساب پیدا نشد.'
       else
