@@ -121,21 +121,21 @@ handle_message() {
       fi
       email="${email,,}"
       local found=false
-      local kept
-      local marker="${TMPDIR:-/tmp}/gmail-bot-found.$$"
-      kept="$(read_accounts | while IFS='|' read -r name current_email current_password state; do
+      local temp
+      temp="$(mktemp "${ACCOUNTS_FILE}.remove.XXXXXX")"
+      while IFS='|' read -r name current_email current_password state; do
         if [[ "${current_email,,}" == "$email" ]]; then
           found=true
         else
-          printf '%s|%s|%s|%s\n' "$name" "$current_email" "$current_password" "$state"
+          printf '%s|%s|%s|%s\n' "$name" "$current_email" "$current_password" "$state" >> "$temp"
         fi
-      done; printf '%s' "$found" >&2)" 2>"$marker"
-      found="$(cat "$marker")"
-      rm -f "$marker"
+      done < <(read_accounts)
       if [[ "$found" != true ]]; then
+        rm -f "$temp"
         send_message 'این حساب پیدا نشد.'
       else
-        printf '%s\n' "$kept" | write_accounts
+        cat "$temp" | write_accounts
+        rm -f "$temp"
         send_message "حساب ${email} حذف شد و از چرخه بررسی خارج شد."
       fi
       ;;
@@ -147,27 +147,29 @@ handle_message() {
         return 0
       fi
       email="${email,,}"
-      local old_name='' old_state='' name state existing
+      local old_name='' old_state='' name state
+      local temp
+      temp="$(mktemp "${ACCOUNTS_FILE}.add.XXXXXX")"
       while IFS='|' read -r existing_name existing_email existing_password existing_state; do
         if [[ "${existing_email,,}" == "$email" ]]; then
           old_name="$existing_name"
           old_state="$existing_state"
           continue
         fi
-        printf '%s|%s|%s|%s\n' "$existing_name" "$existing_email" "$existing_password" "$existing_state"
-      done < <(read_accounts) > "${ACCOUNTS_FILE}.new"
+        printf '%s|%s|%s|%s\n' "$existing_name" "$existing_email" "$existing_password" "$existing_state" >> "$temp"
+      done < <(read_accounts)
       name="$old_name"
       if [[ -z "$name" ]]; then
         name="$(account_name "$email")"
-        while grep -Fq "^${name}|" "${ACCOUNTS_FILE}.new" 2>/dev/null; do
+        while grep -Fq "^${name}|" "$temp" 2>/dev/null; do
           name="${name}-2"
         done
       fi
       state="$old_state"
       [[ -n "$state" ]] || state="$(dirname -- "$ACCOUNTS_FILE")/.state-${name}"
-      printf '%s|%s|%s|%s\n' "$name" "$email" "$password" "$state" >> "${ACCOUNTS_FILE}.new"
-      cat "${ACCOUNTS_FILE}.new" | write_accounts
-      rm -f "${ACCOUNTS_FILE}.new"
+      printf '%s|%s|%s|%s\n' "$name" "$email" "$password" "$state" >> "$temp"
+      cat "$temp" | write_accounts
+      rm -f "$temp"
       send_message "حساب ${email} ثبت شد. از همین حالا وارد چرخه بررسی می‌شود."
       ;;
     *)
