@@ -27,7 +27,7 @@ MARK_AS_READ="${MARK_AS_READ:-false}"
 MAX_BODY_CHARS="${MAX_BODY_CHARS:-1000}"
 
 if [[ ! -f "$ACCOUNTS_FILE" ]]; then
-  echo "Missing $ACCOUNTS_FILE. Copy accounts.example to accounts.conf and fill it in." >&2
+  echo "Missing $ACCOUNTS_FILE. Copy .env.example to .env and fill it in." >&2
   exit 1
 fi
 
@@ -61,9 +61,9 @@ extract_header() {
 }
 
 notify_message() {
-  local account_name="$1" username="$2" password="$3" sequence_number="$4" raw from subject date body message
+  local account_name="$1" username="$2" password="$3" uid="$4" raw from subject date body message
 
-  raw="$(imap_request "$username" "$password" "FETCH ${sequence_number} BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]")"
+  raw="$(imap_request "$username" "$password" "UID FETCH ${uid} BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]")"
   from="$(clean_header_value "$(extract_header FROM "$raw")")"
   subject="$(clean_header_value "$(extract_header SUBJECT "$raw")")"
   date="$(clean_header_value "$(extract_header DATE "$raw")")"
@@ -75,7 +75,7 @@ notify_message() {
   message="ایمیل جدید\n\nحساب: ${account_name}\nفرستنده: ${from}\nموضوع: ${subject}\nتاریخ: ${date}"
 
   if [[ "$SEND_BODY" == "true" ]]; then
-    body="$(imap_request "$username" "$password" "FETCH ${sequence_number} BODY.PEEK[TEXT]" \
+    body="$(imap_request "$username" "$password" "UID FETCH ${uid} BODY.PEEK[TEXT]" \
       | sed -n '/^\* [0-9][0-9]* FETCH/,/^)/p' \
       | sed '1d;$d' \
       | tr -d '\r' \
@@ -86,30 +86,30 @@ notify_message() {
   telegram_send "$message"
 
   if [[ "$MARK_AS_READ" == "true" ]]; then
-    imap_request "$username" "$password" "STORE ${sequence_number} +FLAGS (\\Seen)" >/dev/null
+    imap_request "$username" "$password" "UID STORE ${uid} +FLAGS (\\Seen)" >/dev/null
   fi
 }
 
 check_account_once() {
   local account_name="$1" username="$2" password="$3" state_file="$4"
-  local search_result sequence_number last_sequence
+  local search_result uid last_uid
 
   mkdir -p "$(dirname -- "$state_file")"
   touch "$state_file"
   chmod 600 "$state_file" 2>/dev/null || true
 
-  last_sequence="$(cat "$state_file" 2>/dev/null || printf '0')"
-  [[ "$last_sequence" =~ ^[0-9]+$ ]] || last_sequence=0
+  last_uid="$(cat "$state_file" 2>/dev/null || printf '0')"
+  [[ "$last_uid" =~ ^[0-9]+$ ]] || last_uid=0
 
-  # Gmail returns message sequence numbers for this SEARCH command.
-  search_result="$(imap_request "$username" "$password" "SEARCH UNSEEN")"
-  while read -r sequence_number; do
-    [[ "$sequence_number" =~ ^[0-9]+$ ]] || continue
-    (( sequence_number > last_sequence )) || continue
+  # Gmail returns stable message UIDs for this UID SEARCH command.
+  search_result="$(imap_request "$username" "$password" "UID SEARCH UNSEEN")"
+  while read -r uid; do
+    [[ "$uid" =~ ^[0-9]+$ ]] || continue
+    (( uid > last_uid )) || continue
 
-    if notify_message "$account_name" "$username" "$password" "$sequence_number"; then
-      printf '%s\n' "$sequence_number" > "$state_file"
-      last_sequence="$sequence_number"
+    if notify_message "$account_name" "$username" "$password" "$uid"; then
+      printf '%s\n' "$uid" > "$state_file"
+      last_uid="$uid"
     fi
   done < <(
     printf '%s\n' "$search_result" \
