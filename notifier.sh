@@ -19,7 +19,8 @@ source "$ENV_FILE"
 
 IMAP_HOST="${IMAP_HOST:-imap.gmail.com}"
 IMAP_PORT="${IMAP_PORT:-993}"
-IMAP_MAILBOX="${IMAP_MAILBOX:-INBOX}"
+# Comma-separated IMAP mailboxes. IMAP_MAILBOX is kept as a backward-compatible fallback.
+IMAP_MAILBOXES="${IMAP_MAILBOXES:-${IMAP_MAILBOX:-INBOX}}"
 ACCOUNTS_FILE="${ACCOUNTS_FILE:-$SCRIPT_DIR/accounts.conf}"
 POLL_SECONDS="${POLL_SECONDS:-60}"
 SEND_BODY="${SEND_BODY:-false}"
@@ -32,9 +33,9 @@ if [[ ! -f "$ACCOUNTS_FILE" ]]; then
 fi
 
 imap_request() {
-  local username="$1" password="$2" request="$3"
+  local mailbox="$1" username="$2" password="$3" request="$4"
   curl --silent --show-error --fail --max-time 60 \
-    --url "imaps://${IMAP_HOST}:${IMAP_PORT}/${IMAP_MAILBOX}" \
+    --url "imaps://${IMAP_HOST}:${IMAP_PORT}/${mailbox}" \
     --user "${username}:${password}" \
     --request "$request"
 }
@@ -61,9 +62,9 @@ extract_header() {
 }
 
 notify_message() {
-  local account_name="$1" username="$2" password="$3" uid="$4" raw from subject date body message
+  local account_name="$1" mailbox="$2" username="$3" password="$4" uid="$5" raw from subject date body message
 
-  raw="$(imap_request "$username" "$password" "UID FETCH ${uid} BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]")"
+  raw="$(imap_request "$mailbox" "$username" "$password" "UID FETCH ${uid} BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]")"
   from="$(clean_header_value "$(extract_header FROM "$raw")")"
   subject="$(clean_header_value "$(extract_header SUBJECT "$raw")")"
   date="$(clean_header_value "$(extract_header DATE "$raw")")"
@@ -72,10 +73,10 @@ notify_message() {
   [[ -n "$subject" ]] || subject="(بدون موضوع)"
   [[ -n "$date" ]] || date="(بدون تاریخ)"
 
-  message="ایمیل جدید\n\nحساب: ${account_name}\nفرستنده: ${from}\nموضوع: ${subject}\nتاریخ: ${date}"
+  message="ایمیل جدید\n\nحساب: ${account_name}\nپوشه: ${mailbox}\nفرستنده: ${from}\nموضوع: ${subject}\nتاریخ: ${date}"
 
   if [[ "$SEND_BODY" == "true" ]]; then
-    body="$(imap_request "$username" "$password" "UID FETCH ${uid} BODY.PEEK[TEXT]" \
+    body="$(imap_request "$mailbox" "$username" "$password" "UID FETCH ${uid} BODY.PEEK[TEXT]" \
       | sed -n '/^\* [0-9][0-9]* FETCH/,/^)/p' \
       | sed '1d;$d' \
       | tr -d '\r' \
@@ -86,12 +87,12 @@ notify_message() {
   telegram_send "$message"
 
   if [[ "$MARK_AS_READ" == "true" ]]; then
-    imap_request "$username" "$password" "UID STORE ${uid} +FLAGS (\\Seen)" >/dev/null
+    imap_request "$mailbox" "$username" "$password" "UID STORE ${uid} +FLAGS (\\Seen)" >/dev/null
   fi
 }
 
-check_account_once() {
-  local account_name="$1" username="$2" password="$3" state_file="$4"
+check_account_mailbox_once() {
+  local account_name="$1" mailbox="$2" username="$3" password="$4" state_file="$5"
   local search_result uid last_uid max_uid=0
 
   mkdir -p "$(dirname -- "$state_file")"
@@ -101,14 +102,14 @@ check_account_once() {
   last_uid="$(head -n 1 "$state_file" 2>/dev/null || printf '0')"
   [[ "$last_uid" =~ ^[0-9]+$ ]] || last_uid=0
 
-  search_result="$(imap_request "$username" "$password" "UID SEARCH UNSEEN")"
+  search_result="$(imap_request "$mailbox" "$username" "$password" "UID SEARCH UNSEEN")"
   while read -r uid; do
     [[ "$uid" =~ ^[0-9]+$ ]] || continue
     (( uid > max_uid )) && max_uid="$uid"
     (( uid > last_uid )) || continue
 
-    if ! notify_message "$account_name" "$username" "$password" "$uid"; then
-      echo "Notification failed for ${account_name}, UID ${uid}" >&2
+    if ! notify_message "$account_name" "$mailbox" "$username" "$password" "$uid"; then
+      echo "Notification failed for ${account_name}, mailbox ${mailbox}, UID ${uid}" >&2
       return 1
     fi
   done < <(
@@ -122,8 +123,14 @@ check_account_once() {
   fi
 }
 
+mailbox_state_file() {
+  local base_state="$1" mailbox="$2" suffix
+  suffix="$(printf '%s' "$mailbox" | sed -E 's/[^a-zA-Z0-9_-]+/_/g; s/^_+|_+$//g')"
+  printf '%s.%s\n' "$base_state" "${suffix:-mailbox}"
+}
+
 check_all_accounts() {
-  local account_name username password state_file
+  local account_name username password state_file mailbox mailbox_state
   while IFS='|' read -r account_name username password state_file; do
     [[ -z "$account_name" || "$account_name" == \#* ]] && continue
     if [[ -z "$username" || -z "$password" ]]; then
@@ -131,9 +138,15 @@ check_all_accounts() {
       continue
     fi
     state_file="${state_file:-$SCRIPT_DIR/.state-${account_name}}"
-    if ! check_account_once "$account_name" "$username" "$password" "$state_file"; then
-      echo "[$(date -Is)] Account failed: ${account_name}" >&2
-    fi
+
+    while IFS= read -r mailbox; do
+      mailbox="$(printf '%s' "$mailbox" | sed -E 's/^ +| +$//g')"
+      [[ -n "$mailbox" ]] || continue
+      mailbox_state="$(mailbox_state_file "$state_file" "$mailbox")"
+      if ! check_account_mailbox_once "$account_name" "$mailbox" "$username" "$password" "$mailbox_state"; then
+        echo "[$(date -Is)] Account/mailbox failed: ${account_name}/${mailbox}" >&2
+      fi
+    done < <(printf '%s' "$IMAP_MAILBOXES" | tr ',' '\n')
   done < "$ACCOUNTS_FILE"
 }
 
@@ -142,7 +155,7 @@ if [[ "${1:-}" == "--once" ]]; then
   exit 0
 fi
 
-echo "Watching accounts from ${ACCOUNTS_FILE}; interval=${POLL_SECONDS}s" >&2
+echo "Watching accounts from ${ACCOUNTS_FILE}; mailboxes=${IMAP_MAILBOXES}; interval=${POLL_SECONDS}s" >&2
 while true; do
   check_all_accounts
   sleep "$POLL_SECONDS"
