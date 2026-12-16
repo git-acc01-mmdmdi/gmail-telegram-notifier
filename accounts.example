@@ -1,0 +1,5 @@
+# One account per line:
+# account-name|gmail-address|google-app-password|state-file
+# Do not use the normal Gmail password. Use a separate App Password per account.
+work|work@gmail.com|xxxxxxxxyyyyyyyy|/opt/gmail-telegram-notifier/.state-work
+personal|personal@gmail.com|aaaabbbbccccdddd|/opt/gmail-telegram-notifier/.state-personal
