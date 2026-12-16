@@ -1,0 +1,21 @@
+[Unit]
+Description=Gmail to Telegram email notifier
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gmailnotify
+Group=gmailnotify
+WorkingDirectory=/opt/gmail-telegram-notifier
+ExecStart=/opt/gmail-telegram-notifier/notifier.sh
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/gmail-telegram-notifier
+
+[Install]
+WantedBy=multi-user.target
