@@ -13,16 +13,21 @@ if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --home-dir "$INSTALL_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
 
-if ! command -v jq >/dev/null 2>&1; then
+missing=()
+for command in curl jq sed tr mktemp grep awk head date; do
+  command -v "$command" >/dev/null 2>&1 || missing+=("$command")
+done
+
+if ((${#missing[@]})); then
   if command -v apt-get >/dev/null 2>&1; then
     apt-get update
-    apt-get install -y jq curl
+    apt-get install -y curl jq coreutils gawk grep sed
   elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y jq curl
+    dnf install -y curl jq coreutils gawk grep sed
   elif command -v yum >/dev/null 2>&1; then
-    yum install -y jq curl
+    yum install -y curl jq coreutils gawk grep sed
   else
-    echo "Install jq and curl before running this installer." >&2
+    printf 'Install these commands before running the installer: %s\n' "${missing[*]}" >&2
     exit 1
   fi
 fi
