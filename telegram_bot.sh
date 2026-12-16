@@ -161,7 +161,7 @@ handle_message() {
       name="$old_name"
       if [[ -z "$name" ]]; then
         name="$(account_name "$email")"
-        while grep -Fq "^${name}|" "$temp" 2>/dev/null; do
+        while grep -q "^${name}|" "$temp" 2>/dev/null; do
           name="${name}-2"
         done
       fi
