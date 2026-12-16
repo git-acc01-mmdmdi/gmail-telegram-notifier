@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # Gmail IMAP -> Telegram notifier
-# Requires: bash, curl, sed, grep, tr, awk
+# Requires: bash, curl, sed, grep, tr, awk, head, date
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
@@ -33,7 +33,7 @@ fi
 
 imap_request() {
   local username="$1" password="$2" request="$3"
-  curl --silent --show-error --fail \
+  curl --silent --show-error --fail --max-time 60 \
     --url "imaps://${IMAP_HOST}:${IMAP_PORT}/${IMAP_MAILBOX}" \
     --user "${username}:${password}" \
     --request "$request"
@@ -92,34 +92,38 @@ notify_message() {
 
 check_account_once() {
   local account_name="$1" username="$2" password="$3" state_file="$4"
-  local search_result uid last_uid
+  local search_result uid last_uid max_uid=0
 
   mkdir -p "$(dirname -- "$state_file")"
   touch "$state_file"
   chmod 600 "$state_file" 2>/dev/null || true
 
-  last_uid="$(cat "$state_file" 2>/dev/null || printf '0')"
+  last_uid="$(head -n 1 "$state_file" 2>/dev/null || printf '0')"
   [[ "$last_uid" =~ ^[0-9]+$ ]] || last_uid=0
 
-  # Gmail returns stable message UIDs for this UID SEARCH command.
   search_result="$(imap_request "$username" "$password" "UID SEARCH UNSEEN")"
   while read -r uid; do
     [[ "$uid" =~ ^[0-9]+$ ]] || continue
+    (( uid > max_uid )) && max_uid="$uid"
     (( uid > last_uid )) || continue
 
-    if notify_message "$account_name" "$username" "$password" "$uid"; then
-      printf '%s\n' "$uid" > "$state_file"
-      last_uid="$uid"
+    if ! notify_message "$account_name" "$username" "$password" "$uid"; then
+      echo "Notification failed for ${account_name}, UID ${uid}" >&2
+      return 1
     fi
   done < <(
     printf '%s\n' "$search_result" \
       | grep -Eo '\* SEARCH( [0-9]+)+' \
       | grep -Eo '[0-9]+' || true
   )
+
+  if (( max_uid > last_uid )); then
+    printf '%s\n' "$max_uid" > "$state_file"
+  fi
 }
 
 check_all_accounts() {
-  local line account_name username password state_file
+  local account_name username password state_file
   while IFS='|' read -r account_name username password state_file; do
     [[ -z "$account_name" || "$account_name" == \#* ]] && continue
     if [[ -z "$username" || -z "$password" ]]; then
