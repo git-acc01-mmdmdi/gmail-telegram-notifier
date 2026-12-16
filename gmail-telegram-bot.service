@@ -1,0 +1,21 @@
+[Unit]
+Description=Telegram bot account manager for Gmail notifier
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gmailnotify
+Group=gmailnotify
+WorkingDirectory=/opt/gmail-telegram-notifier
+ExecStart=/usr/bin/python3 /opt/gmail-telegram-notifier/telegram_bot.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/gmail-telegram-notifier
+
+[Install]
+WantedBy=multi-user.target
