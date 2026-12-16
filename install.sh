@@ -3,9 +3,15 @@ set -Eeuo pipefail
 
 INSTALL_DIR="${1:-/opt/gmail-telegram-notifier}"
 SERVICE_USER="gmailnotify"
+DEFAULT_INSTALL_DIR="/opt/gmail-telegram-notifier"
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Run as root: sudo ./install.sh" >&2
+  exit 1
+fi
+
+if [[ "$INSTALL_DIR" != /* || "$INSTALL_DIR" == "/" ]]; then
+  echo "INSTALL_DIR must be an absolute path other than /." >&2
   exit 1
 fi
 
@@ -34,7 +40,10 @@ fi
 
 mkdir -p "$INSTALL_DIR"
 cp notifier.sh telegram_bot.sh .env.example accounts.example "$INSTALL_DIR/"
-cp gmail-telegram-notifier.service gmail-telegram-bot.service /etc/systemd/system/
+sed "s#${DEFAULT_INSTALL_DIR}#${INSTALL_DIR}#g" gmail-telegram-notifier.service \
+  > /etc/systemd/system/gmail-telegram-notifier.service
+sed "s#${DEFAULT_INSTALL_DIR}#${INSTALL_DIR}#g" gmail-telegram-bot.service \
+  > /etc/systemd/system/gmail-telegram-bot.service
 
 if [[ ! -f "$INSTALL_DIR/.env" ]]; then
   cp .env.example "$INSTALL_DIR/.env"
